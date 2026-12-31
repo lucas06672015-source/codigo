@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="manifest.json">
+  <title>Leitor de Código Fonte</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Animações de entrada */
+    .animate-fade-up {
+      opacity: 0;
+      transform: translateY(20px);
+      transition: opacity 0.6s ease-out, transform 0.6s ease-out;
+    }
+    .animate-fade-up.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Hover suave nos cards */
+    .hover-card {
+      transition: transform 0.3s ease, box-shadow 0.3s ease;
+    }
+    .hover-card:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 12px 20px rgba(0,0,0,0.08);
+    }
+  </style>
+
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+</head>
+<body class="bg-gray-50 min-h-screen flex flex-col items-center p-4">
+
+  <header class="w-full max-w-2xl mb-8 text-center animate-fade-up" data-animate>
+    <h1 class="text-4xl font-bold text-indigo-600">Leitor de Código Fonte</h1>
+    <p class="mt-2 text-gray-600">
+      Selecione ou arraste um arquivo <code>.apk</code> ou <code>.html</code> para visualizar seu conteúdo.
+    </p>
+  </header>
+
+  <main class="w-full max-w-2xl bg-white rounded-xl shadow-md p-6 flex flex-col gap-4 animate-fade-up" data-animate>
+    <!-- Input real (visualmente oculto, mas acessível) -->
+    <input type="file" id="fileInput" accept=".apk,.html" class="sr-only">
+
+    <label
+      for="fileInput"
+      id="dropZone"
+      class="flex flex-col items-center justify-center border-2 border-dashed border-gray-300 rounded-lg p-8 cursor-pointer hover:border-indigo-600 transition-colors hover-card"
+    >
+      <svg class="w-12 h-12 text-gray-400 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+          d="M7 16V4h10v12M7 12h10M7 8h10M7 20h10a2 2 0 002-2v-4H5v4a2 2 0 002 2z"/>
+      </svg>
+      <span class="text-gray-600">Clique ou arraste o arquivo aqui</span>
+    </label>
+
+    <div id="outputContainer" class="hidden flex-col gap-2 animate-fade-up" data-animate>
+      <h2 class="text-xl font-semibold text-indigo-600">Conteúdo do Arquivo</h2>
+      <pre id="fileContent"
+        class="bg-gray-100 p-4 rounded-lg overflow-x-auto max-h-96 text-sm whitespace-pre-wrap break-words"></pre>
+      <button id="copyBtn" type="button"
+        class="self-start bg-indigo-600 text-white px-4 py-2 rounded-md hover:bg-indigo-700 transition transform hover:scale-105">
+        Copiar para a área de transferência
+      </button>
+    </div>
+  </main>
+
+  <footer class="mt-8 text-center text-gray-500 text-sm animate-fade-up" data-animate>
+    © <span id="year"></span> Leitor de Código Fonte
+  </footer>
+
+  <script>
+    // Atualiza o ano no rodapé
+    document.getElementById('year').textContent = new Date().getFullYear();
+
+    const fileInput = document.getElementById('fileInput');
+    const dropZone = document.getElementById('dropZone');
+    const outputContainer = document.getElementById('outputContainer');
+    const fileContent = document.getElementById('fileContent');
+    const copyBtn = document.getElementById('copyBtn');
+
+    // Converte ArrayBuffer para Base64
+    function arrayBufferToBase64(buffer) {
+      let binary = '';
+      const bytes = new Uint8Array(buffer);
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binary);
+    }
+
+    // Exibe o conteúdo do arquivo
+    async function handleFile(file) {
+      if (!file) return;
+      const isHTML = file.name.toLowerCase().endsWith('.html') || file.type === 'text/html';
+
+      try {
+        if (isHTML) {
+          const text = await file.text();
+          fileContent.textContent = text;
+        } else {
+          const buffer = await file.arrayBuffer();
+          const base64 = arrayBufferToBase64(buffer);
+          fileContent.textContent = `Base64 (${file.name}):\n\n${base64}`;
+        }
+        outputContainer.classList.remove('hidden');
+      } catch (err) {
+        fileContent.textContent = `Erro ao ler o arquivo: ${err.message}`;
+        outputContainer.classList.remove('hidden');
+      }
+    }
+
+    // Input tradicional
+    fileInput.addEventListener('change', e => handleFile(e.target.files[0]));
+
+    // Drag & Drop
+    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(ev => {
+      dropZone.addEventListener(ev, e => e.preventDefault(), false);
+    });
+
+    dropZone.addEventListener('dragenter', () => dropZone.classList.add('border-indigo-600'));
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('border-indigo-600'));
+    dropZone.addEventListener('drop', e => {
+      dropZone.classList.remove('border-indigo-600');
+      const dt = e.dataTransfer;
+      if (dt && dt.files && dt.files[0]) {
+        fileInput.files = dt.files; // opcional, para que o input reflita o arquivo arrastado
+        handleFile(dt.files[0]);
+      }
+    });
+
+    // Copiar para a área de transferência (com fallback)
+    copyBtn.addEventListener('click', async () => {
+      const text = fileContent.textContent;
+      if (!text) return;
+
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const textarea = document.createElement('textarea');
+          textarea.value = text;
+          textarea.style.position = 'fixed';
+          document.body.appendChild(textarea);
+          textarea.select();
+          document.execCommand('copy');
+          document.body.removeChild(textarea);
+        }
+        const original = copyBtn.textContent;
+        copyBtn.textContent = 'Copiado!';
+        setTimeout(() => copyBtn.textContent = original, 2000);
+      } catch (err) {
+        alert('Falha ao copiar: ' + err);
+      }
+    });
+
+    // Registro do Service Worker (somente em HTTPS)
+    if (location.protocol === 'https:') {
+      try {
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.register('sw.js')
+            .then(reg => console.log('Service Worker registrado', reg))
+            .catch(err => console.error('Erro ao registrar Service Worker:', err));
+        }
+      } catch (e) {
+        console.error('Service Worker não suportado', e);
+      }
+    }
+
+    // ==== Animações de entrada ao rolar ====
+    const observerOptions = { threshold: 0.1 };
+    const revealOnScroll = entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('visible');
+          observer.unobserve(entry.target);
+        }
+      });
+    };
+    const observer = new IntersectionObserver(revealOnScroll, observerOptions);
+    document.querySelectorAll('[data-animate]').forEach(el => observer.observe(el));
+  </script>
+</body>
+</html>
