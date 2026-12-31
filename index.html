@@ -104,7 +104,12 @@
     const progressBar = document.getElementById('progressBar');
     const progressText = document.getElementById('progressText');
 
-    // Converte ArrayBuffer para Base64 (pequenos arquivos)
+    // Limites
+    const MAX_SMALL = 20 * 1024 * 1024; // 20 MB – converte inteiro
+    const MAX_CONVERT = 100 * 1024 * 1024; // 100 MB – limite de conversão para arquivos grandes
+    const MAX_ACCEPTED = 500 * 1024 * 1024; // 500 MB – tamanho máximo aceito
+
+    // Converte ArrayBuffer para Base64 (para pequenos buffers)
     function arrayBufferToBase64(buffer) {
       let binary = '';
       const bytes = new Uint8Array(buffer);
@@ -114,17 +119,28 @@
       return btoa(binary);
     }
 
-    // Lê arquivos grandes em chunks (para APK)
-    async function readLargeFileInChunks(file, chunkSize = 4 * 1024 * 1024) { // 4 MB por chunk
+    // Lê arquivos grandes em chunks, mas converte apenas até MAX_CONVERT
+    async function readLargeFileInChunks(file, chunkSize = 4 * 1024 * 1024) {
       const total = file.size;
       let offset = 0;
       let base64Result = '';
+      let convertedBytes = 0;
+
       progressContainer.classList.remove('hidden');
 
       while (offset < total) {
         const slice = file.slice(offset, offset + chunkSize);
         const arrayBuffer = await slice.arrayBuffer();
-        base64Result += arrayBufferToBase64(arrayBuffer);
+
+        // Converte somente se ainda não ultrapassou o limite
+        if (convertedBytes < MAX_CONVERT) {
+          const remaining = MAX_CONVERT - convertedBytes;
+          const toConvert = Math.min(remaining, arrayBuffer.byteLength);
+          const partial = arrayBuffer.slice(0, toConvert);
+          base64Result += arrayBufferToBase64(partial);
+          convertedBytes += toConvert;
+        }
+
         offset += chunkSize;
 
         // Atualiza barra de progresso
@@ -132,19 +148,29 @@
         progressBar.style.width = percent + '%';
         progressText.textContent = `Lendo ${percent}% (${(offset / (1024 * 1024)).toFixed(1)} MB de ${(total / (1024 * 1024)).toFixed(1)} MB)`;
 
-        // Dá uma folga ao event loop para não travar a UI
+        // Libera o event loop
         await new Promise(r => setTimeout(r, 0));
       }
 
       progressContainer.classList.add('hidden');
-      return base64Result;
+      return {
+        base64: base64Result,
+        truncated: convertedBytes < total
+      };
     }
 
     // Exibe o conteúdo do arquivo
     async function handleFile(file) {
       if (!file) return;
+
+      // Verificação de tamanho máximo aceito
+      if (file.size > MAX_ACCEPTED) {
+        fileContent.textContent = `❌ Arquivo muito grande (${(file.size / (1024 * 1024)).toFixed(1)} MB). O limite máximo permitido é ${MAX_ACCEPTED / (1024 * 1024)} MB.`;
+        outputContainer.classList.remove('hidden');
+        return;
+      }
+
       const isHTML = file.name.toLowerCase().endsWith('.html') || file.type === 'text/html';
-      const MAX_SMALL = 20 * 1024 * 1024; // 20 MB limite para conversão completa
 
       fileContent.textContent = '';
       outputContainer.classList.add('hidden');
@@ -157,15 +183,19 @@
         } else {
           // APK ou outro binário
           if (file.size <= MAX_SMALL) {
-            // Arquivo pequeno o suficiente para converter de uma vez
+            // Arquivo pequeno: converte inteiro
             const buffer = await file.arrayBuffer();
             const base64 = arrayBufferToBase64(buffer);
             fileContent.textContent = `Base64 (${file.name}):\n\n${base64}`;
           } else {
-            // Arquivo grande: ler em chunks e mostrar apenas um aviso + parte inicial
-            fileContent.textContent = `Arquivo grande (${(file.size / (1024 * 1024)).toFixed(1)} MB). Gerando Base64 em partes...`;
-            const base64 = await readLargeFileInChunks(file);
-            fileContent.textContent = `Base64 (${file.name}) – conteúdo completo:\n\n${base64}`;
+            // Arquivo grande: ler em chunks, converter até o limite
+            fileContent.textContent = `Arquivo grande (${(file.size / (1024 * 1024)).toFixed(1)} MB). Processando...`;
+            const { base64, truncated } = await readLargeFileInChunks(file);
+            if (truncated) {
+              fileContent.textContent = `Base64 parcial (até ${MAX_CONVERT / (1024 * 1024)} MB) de ${file.name}:\n\n${base64}\n\n⚠️ Conversão interrompida para evitar uso excessivo de memória.`;
+            } else {
+              fileContent.textContent = `Base64 completo de ${file.name}:\n\n${base64}`;
+            }
           }
         }
         outputContainer.classList.remove('hidden');
@@ -189,7 +219,7 @@
       dropZone.classList.remove('border-indigo-600');
       const dt = e.dataTransfer;
       if (dt && dt.files && dt.files[0]) {
-        fileInput.files = dt.files; // refletir no input
+        fileInput.files = dt.files; // sincroniza o input
         handleFile(dt.files[0]);
       }
     });
