@@ -13,20 +13,32 @@
     .animate-fade-up {
       opacity: 0;
       transform: translateY(20px);
-      transition: opacity 0.6s ease-out, transform 0.6s ease-out;
+      transition: opacity .6s ease-out, transform .6s ease-out;
     }
     .animate-fade-up.visible {
       opacity: 1;
       transform: translateY(0);
     }
-
     /* Hover suave nos cards */
     .hover-card {
-      transition: transform 0.3s ease, box-shadow 0.3s ease;
+      transition: transform .3s ease, box-shadow .3s ease;
     }
     .hover-card:hover {
       transform: translateY(-4px);
-      box-shadow: 0 12px 20px rgba(0,0,0,0.08);
+      box-shadow: 0 12px 20px rgba(0,0,0,.08);
+    }
+    /* Barra de progresso */
+    .progress-bar {
+      height: 4px;
+      background: #e5e7eb;
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .progress-bar div {
+      height: 100%;
+      background: #4f46e5;
+      width: 0%;
+      transition: width .2s;
     }
   </style>
 
@@ -58,6 +70,12 @@
       <span class="text-gray-600">Clique ou arraste o arquivo aqui</span>
     </label>
 
+    <!-- Progresso de leitura (apenas para APK grande) -->
+    <div id="progressContainer" class="hidden w-full mt-2">
+      <div class="progress-bar"><div id="progressBar"></div></div>
+      <p id="progressText" class="text-sm text-gray-600 mt-1"></p>
+    </div>
+
     <div id="outputContainer" class="hidden flex-col gap-2 animate-fade-up" data-animate>
       <h2 class="text-xl font-semibold text-indigo-600">Conteúdo do Arquivo</h2>
       <pre id="fileContent"
@@ -82,8 +100,11 @@
     const outputContainer = document.getElementById('outputContainer');
     const fileContent = document.getElementById('fileContent');
     const copyBtn = document.getElementById('copyBtn');
+    const progressContainer = document.getElementById('progressContainer');
+    const progressBar = document.getElementById('progressBar');
+    const progressText = document.getElementById('progressText');
 
-    // Converte ArrayBuffer para Base64
+    // Converte ArrayBuffer para Base64 (pequenos arquivos)
     function arrayBufferToBase64(buffer) {
       let binary = '';
       const bytes = new Uint8Array(buffer);
@@ -93,19 +114,59 @@
       return btoa(binary);
     }
 
+    // Lê arquivos grandes em chunks (para APK)
+    async function readLargeFileInChunks(file, chunkSize = 4 * 1024 * 1024) { // 4 MB por chunk
+      const total = file.size;
+      let offset = 0;
+      let base64Result = '';
+      progressContainer.classList.remove('hidden');
+
+      while (offset < total) {
+        const slice = file.slice(offset, offset + chunkSize);
+        const arrayBuffer = await slice.arrayBuffer();
+        base64Result += arrayBufferToBase64(arrayBuffer);
+        offset += chunkSize;
+
+        // Atualiza barra de progresso
+        const percent = Math.min(100, Math.round((offset / total) * 100));
+        progressBar.style.width = percent + '%';
+        progressText.textContent = `Lendo ${percent}% (${(offset / (1024 * 1024)).toFixed(1)} MB de ${(total / (1024 * 1024)).toFixed(1)} MB)`;
+
+        // Dá uma folga ao event loop para não travar a UI
+        await new Promise(r => setTimeout(r, 0));
+      }
+
+      progressContainer.classList.add('hidden');
+      return base64Result;
+    }
+
     // Exibe o conteúdo do arquivo
     async function handleFile(file) {
       if (!file) return;
       const isHTML = file.name.toLowerCase().endsWith('.html') || file.type === 'text/html';
+      const MAX_SMALL = 20 * 1024 * 1024; // 20 MB limite para conversão completa
+
+      fileContent.textContent = '';
+      outputContainer.classList.add('hidden');
+      progressContainer.classList.add('hidden');
 
       try {
         if (isHTML) {
           const text = await file.text();
           fileContent.textContent = text;
         } else {
-          const buffer = await file.arrayBuffer();
-          const base64 = arrayBufferToBase64(buffer);
-          fileContent.textContent = `Base64 (${file.name}):\n\n${base64}`;
+          // APK ou outro binário
+          if (file.size <= MAX_SMALL) {
+            // Arquivo pequeno o suficiente para converter de uma vez
+            const buffer = await file.arrayBuffer();
+            const base64 = arrayBufferToBase64(buffer);
+            fileContent.textContent = `Base64 (${file.name}):\n\n${base64}`;
+          } else {
+            // Arquivo grande: ler em chunks e mostrar apenas um aviso + parte inicial
+            fileContent.textContent = `Arquivo grande (${(file.size / (1024 * 1024)).toFixed(1)} MB). Gerando Base64 em partes...`;
+            const base64 = await readLargeFileInChunks(file);
+            fileContent.textContent = `Base64 (${file.name}) – conteúdo completo:\n\n${base64}`;
+          }
         }
         outputContainer.classList.remove('hidden');
       } catch (err) {
@@ -128,7 +189,7 @@
       dropZone.classList.remove('border-indigo-600');
       const dt = e.dataTransfer;
       if (dt && dt.files && dt.files[0]) {
-        fileInput.files = dt.files; // opcional, para que o input reflita o arquivo arrastado
+        fileInput.files = dt.files; // refletir no input
         handleFile(dt.files[0]);
       }
     });
@@ -137,7 +198,6 @@
     copyBtn.addEventListener('click', async () => {
       const text = fileContent.textContent;
       if (!text) return;
-
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           await navigator.clipboard.writeText(text);
